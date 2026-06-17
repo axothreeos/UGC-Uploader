@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UGC Uploader</title>
+</head>
+<body>
+
+  <h1>UGC Uploader</h1>
+
+  <label>Worker URL</label><br>
+  <input id="workerUrl" value="https://axowebserver1.acc943132.workers.dev"><br><br>
+
+  <label>Open Cloud API Key</label><br>
+  <input id="apiKey" type="password" placeholder="Your Roblox Open Cloud API Key"><br><br>
+
+  <label>ROBLOSECURITY Cookie</label><br>
+  <input id="robloCookie" type="password" placeholder="Your .ROBLOSECURITY cookie value"><br><br>
+
+  <label>Creator ID (User or Group ID)</label><br>
+  <input id="creatorId" placeholder="12345678"><br><br>
+
+  <label>Creator Type</label><br>
+  <select id="creatorType">
+    <option value="User">User</option>
+    <option value="Group">Group</option>
+  </select><br><br>
+
+  <label>Hat Name</label><br>
+  <input id="hatName" placeholder="My Cool Hat"><br><br>
+
+  <label>Description</label><br>
+  <textarea id="hatDesc" rows="2" placeholder="A very cool hat"></textarea><br><br>
+
+  <label>Price (Robux, 0 = free)</label><br>
+  <input id="hatPrice" type="number" value="0" min="0"><br><br>
+
+  <label>Upload File (.rbxm / .fbx / .glb)</label><br>
+  <input id="fileInput" type="file" accept=".rbxm,.fbx,.glb,.gltf"><br><br>
+
+  <button onclick="startUpload()">Upload + Release</button>
+  <button onclick="manualRelease()">Release Existing Asset ID</button><br><br>
+
+  <label>Or manually release an existing Asset ID</label><br>
+  <input id="manualAssetId" placeholder="Asset ID here"><br><br>
+
+  <div id="log">Waiting...</div>
+
+  <script>
+    function log(msg) {
+      document.getElementById("log").innerText += "\n" + msg
+    }
+
+    function getInputs() {
+      return {
+        workerUrl:   document.getElementById("workerUrl").value.trim(),
+        apiKey:      document.getElementById("apiKey").value.trim(),
+        robloCookie: document.getElementById("robloCookie").value.trim(),
+        creatorId:   document.getElementById("creatorId").value.trim(),
+        creatorType: document.getElementById("creatorType").value,
+        hatName:     document.getElementById("hatName").value.trim(),
+        hatDesc:     document.getElementById("hatDesc").value.trim(),
+        hatPrice:    parseInt(document.getElementById("hatPrice").value) || 0,
+        file:        document.getElementById("fileInput").files[0]
+      }
+    }
+
+    function getHeaders(apiKey, robloCookie) {
+      return {
+        "x-api-key":       apiKey,
+        "x-roblox-cookie": robloCookie
+      }
+    }
+
+    async function startUpload() {
+      const { workerUrl, apiKey, robloCookie, creatorId, creatorType, hatName, hatDesc, hatPrice, file } = getInputs()
+      document.getElementById("log").innerText = ""
+
+      if (!workerUrl || !apiKey || !robloCookie || !creatorId || !hatName || !file) {
+        log("ERROR: Please fill in all fields and select a file.")
+        return
+      }
+
+      log("Uploading file to Roblox...")
+      const form = new FormData()
+      form.append("file", file)
+      form.append("name", hatName)
+      form.append("description", hatDesc)
+      form.append("creatorId", creatorId)
+      form.append("creatorType", creatorType)
+
+      const uploadRes = await fetch(workerUrl + "/upload", {
+        method: "POST",
+        headers: getHeaders(apiKey, robloCookie),
+        body: form
+      })
+      const uploadData = await uploadRes.json()
+
+      if (!uploadData.operationId) {
+        log("ERROR: Upload failed -- " + JSON.stringify(uploadData))
+        return
+      }
+
+      log("Upload started! Operation ID: " + uploadData.operationId)
+
+      log("Waiting for Roblox to process...")
+      let assetId = null
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 5000))
+        log("Polling... attempt " + (i + 1))
+
+        const pollRes = await fetch(workerUrl + "/poll", {
+          method: "POST",
+          headers: {
+            ...getHeaders(apiKey, robloCookie),
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ operationId: uploadData.operationId })
+        })
+        const pollData = await pollRes.json()
+
+        if (pollData.done && pollData.assetId) {
+          assetId = pollData.assetId
+          log("Asset ready! Asset ID: " + assetId)
+          break
+        }
+      }
+
+      if (!assetId) {
+        log("ERROR: Timed out waiting for asset. Try releasing manually using the Asset ID above.")
+        return
+      }
+
+      await releaseAsset(workerUrl, apiKey, robloCookie, assetId, hatPrice)
+    }
+
+    async function manualRelease() {
+      const { workerUrl, apiKey, robloCookie, hatPrice } = getInputs()
+      const assetId = document.getElementById("manualAssetId").value.trim()
+      document.getElementById("log").innerText = ""
+
+      if (!workerUrl || !apiKey || !robloCookie || !assetId) {
+        log("ERROR: Please enter worker URL, API key, cookie and asset ID.")
+        return
+      }
+
+      await releaseAsset(workerUrl, apiKey, robloCookie, assetId, hatPrice)
+    }
+
+    async function releaseAsset(workerUrl, apiKey, robloCookie, assetId, price) {
+      log("Releasing asset as wearable UGC...")
+
+      const releaseRes = await fetch(workerUrl + "/release", {
+        method: "POST",
+        headers: {
+          ...getHeaders(apiKey, robloCookie),
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ assetId, price })
+      })
+      const releaseData = await releaseRes.json()
+
+      if (releaseData.success) {
+        log("SUCCESS! Asset ID " + assetId + " is now live as a wearable UGC item!")
+        log("Full response: " + JSON.stringify(releaseData.release))
+      } else {
+        log("ERROR releasing: " + JSON.stringify(releaseData))
+      }
+    }
+  </script>
+
+</body>
+</html>
